@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <link rel="manifest" href="manifest-atn.json?v=3.5">
+    <link rel="manifest" href="manifest-atn.json?v=3.6">
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-21G1BS7S3S"></script>
     <script>
         window.dataLayer = window.dataLayer || [];
@@ -11,7 +11,7 @@
     </script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Attendance Register 2025-2027</title>
+    <title>Attendance Register</title>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -333,6 +333,25 @@
             border: 1px solid var(--border);
         }
 
+        .balance-section-note {
+            font-size: 11px;
+            color: #475569;
+            background: #f1f5f9;
+            border-left: 3px solid var(--primary);
+            padding: 7px 9px;
+            border-radius: 6px;
+            margin: 10px 0 12px 0;
+            line-height: 1.4;
+        }
+
+        .balance-updated-tag {
+            display: block;
+            font-size: 10px;
+            color: #0369a1;
+            font-weight: 600;
+            margin-top: 2px;
+        }
+
         .settings-row {
             display: flex;
             align-items: center;
@@ -344,13 +363,13 @@
             font-weight: 600;
             color: var(--primary);
             font-size: 12px;
-            width: 70px;
+            width: 85px;
             text-align: left;
         }
 
         .settings-row input, .settings-row select {
             flex: 1;
-            max-width: 180px;
+            max-width: 175px;
             padding: 7px 10px;
             font-size: 12px;
             border: 1px solid #cbd5e1;
@@ -520,7 +539,7 @@
         <img src="https://i.ibb.co/BYPxNBB/Screenshot-20250529-141452-CSL-Calculations.jpg" alt="Top Image" class="top-img">
     </a>
 
-    <div class="sub-title">Attendance Register 2025-2027</div>
+    <div class="sub-title">Attendance Register</div>
 
     <div class="container">
         <div class="tabs">
@@ -545,16 +564,22 @@
                         <label for="empCode">Code:</label>
                         <input type="text" id="empCode" required>
                     </div>
+
+                    <div class="balance-section-note">
+                        <strong>Leave Balance Update:</strong> Enter your current remaining leave balance as of today. Past leaves will stay in history and won't be deducted again.
+                        <span class="balance-updated-tag" id="balanceUpdatedInfo"></span>
+                    </div>
+
                     <div class="settings-row">
-                        <label for="clBalance">CL Total:</label>
+                        <label for="clBalance">CL Balance:</label>
                         <input type="number" id="clBalance" step="0.5" required>
                     </div>
                     <div class="settings-row">
-                        <label for="elBalance">EL Total:</label>
+                        <label for="elBalance">EL Balance:</label>
                         <input type="number" id="elBalance" step="0.5" required>
                     </div>
                     <div class="settings-row">
-                        <label for="hplBalance">HPL Total:</label>
+                        <label for="hplBalance">HPL Balance:</label>
                         <input type="number" id="hplBalance" step="0.5" required>
                     </div>
                     <div class="settings-row">
@@ -622,7 +647,7 @@
     </div>
 
     <div class="bottom-padding"></div>
-    <div class="footer">VT@Soft Systems © 2027 | Version 3.5</div>
+    <div class="footer">VTSoft © 2027</div>
 
     <script>
         // ======================= FIREBASE CONFIG =======================
@@ -717,6 +742,7 @@
             clTotal: 0, elTotal: 0, hplTotal: 0, specialTotal: 3, 
             lastUpdate: "2025-12-01",
             lastIncrementDate: "2025-12-01",
+            balanceEffectiveDate: "",
             settingsUpdated: false, userId: '', lastSync: 0
         };
 
@@ -742,15 +768,22 @@
         employeeData.specialTotal = employeeData.specialTotal || 0;
         employeeData.lastUpdate = employeeData.lastUpdate || "2025-12-01";
         if (!employeeData.lastIncrementDate) employeeData.lastIncrementDate = employeeData.lastUpdate;
+        if (employeeData.balanceEffectiveDate === undefined) employeeData.balanceEffectiveDate = "";
         
         let syncInProgress = false;
         let pendingAction = null;
         let cachedBalance = null;
         let cachedMonthKey = null;
+        let loadedSettingsSnapshot = null;
 
         // ======================= HELPER FUNCTIONS =======================
         function formatDateStr(year, month, day) {
             return year + '-' + String(month + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+        }
+
+        function getTodayStr() {
+            const now = new Date();
+            return formatDateStr(now.getFullYear(), now.getMonth(), now.getDate());
         }
 
         function parseLocalDate(dateStr) {
@@ -762,6 +795,10 @@
 
         function getMonthKey(year, month) {
             return year + '-' + String(month + 1).padStart(2, '0');
+        }
+
+        function getEffectiveDate() {
+            return employeeData.balanceEffectiveDate || '';
         }
 
         // Clean leave string matching
@@ -799,30 +836,37 @@
             return used;
         }
 
-        function calculateBalanceAtMonthStart(year, month) {
-            let remaining = {
-                cl: parseFloat(employeeData.clTotal) || 0,
-                el: parseFloat(employeeData.elTotal) || 0,
-                hpl: parseFloat(employeeData.hplTotal) || 0,
-                special: parseInt(employeeData.specialTotal) || 0
-            };
-            const targetMonthKey = getMonthKey(year, month);
+        function calculateUsedLeavesInRange(startDateStr, endDateStr) {
+            let used = { cl: 0, el: 0, hpl: 0, special: 0 };
             for (let dateStr in attendanceData) {
-                const date = parseLocalDate(dateStr);
-                if (isNaN(date.getTime())) continue;
-                const recordMonthKey = getMonthKey(date.getFullYear(), date.getMonth());
-                if (recordMonthKey < targetMonthKey) {
-                    const d = attendanceData[dateStr];
-                    if (!d || !d.leave) continue;
-                    const norm = normalizeLeaveType(d.leave);
-                    const deduction = getLeaveDeduction(norm, d.halfDay);
-                    if (norm === 'CL') remaining.cl = Math.max(0, remaining.cl - deduction);
-                    else if (norm === 'EL') remaining.el = Math.max(0, remaining.el - deduction);
-                    else if (norm === 'HPL') remaining.hpl = Math.max(0, remaining.hpl - deduction);
-                    else if (norm === 'SPECIAL') remaining.special = Math.max(0, remaining.special - deduction);
-                }
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+                if (startDateStr && dateStr < startDateStr) continue;
+                if (endDateStr && dateStr > endDateStr) continue;
+                const d = attendanceData[dateStr];
+                if (!d || !d.leave) continue;
+                const norm = normalizeLeaveType(d.leave);
+                const deduction = getLeaveDeduction(norm, d.halfDay);
+                if (norm === 'CL') used.cl += deduction;
+                else if (norm === 'EL') used.el += deduction;
+                else if (norm === 'HPL') used.hpl += deduction;
+                else if (norm === 'SPECIAL') used.special += deduction;
             }
-            return remaining;
+            return used;
+        }
+
+        function getCurrentLiveBalance() {
+            const todayStr = getTodayStr();
+            const effDate = getEffectiveDate();
+            let used = { cl: 0, el: 0, hpl: 0, special: 0 };
+            if (!effDate || todayStr >= effDate) {
+                used = calculateUsedLeavesInRange(effDate, todayStr);
+            }
+            return {
+                cl: Math.max(0, (parseFloat(employeeData.clTotal) || 0) - used.cl),
+                el: Math.max(0, (parseFloat(employeeData.elTotal) || 0) - used.el),
+                hpl: Math.max(0, (parseFloat(employeeData.hplTotal) || 0) - used.hpl),
+                special: Math.max(0, (parseInt(employeeData.specialTotal) || 0) - used.special)
+            };
         }
 
         function getLeaveBalanceForCurrentMonth() {
@@ -830,13 +874,20 @@
             if (cachedBalance && cachedMonthKey === monthKey) {
                 return cachedBalance;
             }
-            const startingBalance = calculateBalanceAtMonthStart(currentYear, currentMonth);
-            const usedThisMonth = calculateUsedLeavesForMonth(currentYear, currentMonth);
+            const effDate = getEffectiveDate();
+            const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+            const monthEndStr = formatDateStr(currentYear, currentMonth, daysInMonth);
+
+            let used = { cl: 0, el: 0, hpl: 0, special: 0 };
+            if (!effDate || monthEndStr >= effDate) {
+                used = calculateUsedLeavesInRange(effDate, monthEndStr);
+            }
+
             const balance = {
-                cl: Math.max(0, startingBalance.cl - usedThisMonth.cl),
-                el: Math.max(0, startingBalance.el - usedThisMonth.el),
-                hpl: Math.max(0, startingBalance.hpl - usedThisMonth.hpl),
-                special: Math.max(0, startingBalance.special - usedThisMonth.special)
+                cl: Math.max(0, (parseFloat(employeeData.clTotal) || 0) - used.cl),
+                el: Math.max(0, (parseFloat(employeeData.elTotal) || 0) - used.el),
+                hpl: Math.max(0, (parseFloat(employeeData.hplTotal) || 0) - used.hpl),
+                special: Math.max(0, (parseInt(employeeData.specialTotal) || 0) - used.special)
             };
             cachedBalance = balance;
             cachedMonthKey = monthKey;
@@ -858,7 +909,7 @@
             if (monthsDiff > 0) {
                 employeeData.elTotal = (parseFloat(employeeData.elTotal) || 0) + (monthsDiff * 2.5);
                 employeeData.lastIncrementDate = formatDateStr(todayDate.getFullYear(), todayDate.getMonth(), 1);
-                employeeData.lastUpdate = formatDateStr(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate());
+                employeeData.lastUpdate = getTodayStr();
                 try {
                     localStorage.setItem('employeeData', JSON.stringify(employeeData));
                 } catch(e) {}
@@ -935,8 +986,8 @@
                 document.getElementById('confirmTitle').textContent = "Save to Cloud";
                 document.getElementById('confirmMessage').textContent = "Overwrite cloud storage with current phone data?";
             } else if (action === 'saveSettings') {
-                document.getElementById('confirmTitle').textContent = "Save Settings";
-                document.getElementById('confirmMessage').textContent = "Save updated balance and profile details?";
+                document.getElementById('confirmTitle').textContent = "Update Settings";
+                document.getElementById('confirmMessage').textContent = "Save profile and set these as your current leave balances from today?";
             }
             document.getElementById('confirmModal').style.display = 'flex';
         }
@@ -1173,10 +1224,12 @@
             const defaultTimes = shiftTimes[data.shift] || { start: '', end: '' };
             const bal = getLeaveBalanceForCurrentMonth();
             const holidayName = getHolidayName(dateStr);
+            const effDate = getEffectiveDate();
+            const isBeforeEffDate = Boolean(effDate && dateStr < effDate);
             
-            // Adjust balance for the selected day in case user wants to change existing leave
+            // Adjust balance for the selected day in case user wants to change existing leave (only for dates >= balanceEffectiveDate)
             let adjustedBal = { ...bal };
-            if (data.leave) {
+            if (data.leave && !isBeforeEffDate) {
                 const norm = normalizeLeaveType(data.leave);
                 const restore = getLeaveDeduction(norm, data.halfDay);
                 if (norm === 'CL') adjustedBal.cl += restore;
@@ -1217,10 +1270,10 @@
                         <label for="leave">Leave:</label>
                         <select id="leave" onchange="updateHalfDayOptions()">
                             <option value="" ${!data.leave ? 'selected' : ''}>None</option>
-                            <option value="CL" ${data.leave === 'CL' ? 'selected' : ''} ${adjustedBal.cl <= 0 ? 'disabled' : ''}>CL (${adjustedBal.cl.toFixed(1)})</option>
-                            <option value="EL" ${data.leave === 'EL' ? 'selected' : ''} ${adjustedBal.el <= 0 ? 'disabled' : ''}>EL (${adjustedBal.el.toFixed(1)})</option>
-                            <option value="HPL" ${data.leave === 'HPL' ? 'selected' : ''} ${adjustedBal.hpl <= 0 ? 'disabled' : ''}>HPL (${adjustedBal.hpl.toFixed(1)})</option>
-                            <option value="Special" ${data.leave === 'Special' ? 'selected' : ''} ${adjustedBal.special <= 0 ? 'disabled' : ''}>Special (${adjustedBal.special})</option>
+                            <option value="CL" ${data.leave === 'CL' ? 'selected' : ''} ${!isBeforeEffDate && adjustedBal.cl <= 0 ? 'disabled' : ''}>CL (${adjustedBal.cl.toFixed(1)})</option>
+                            <option value="EL" ${data.leave === 'EL' ? 'selected' : ''} ${!isBeforeEffDate && adjustedBal.el <= 0 ? 'disabled' : ''}>EL (${adjustedBal.el.toFixed(1)})</option>
+                            <option value="HPL" ${data.leave === 'HPL' ? 'selected' : ''} ${!isBeforeEffDate && adjustedBal.hpl <= 0 ? 'disabled' : ''}>HPL (${adjustedBal.hpl.toFixed(1)})</option>
+                            <option value="Special" ${data.leave === 'Special' ? 'selected' : ''} ${!isBeforeEffDate && adjustedBal.special <= 0 ? 'disabled' : ''}>Special (${adjustedBal.special})</option>
                         </select>
                     </div>
                     <div class="settings-row">
@@ -1231,7 +1284,7 @@
                         </select>
                     </div>
             `;
-            if (!employeeData.settingsUpdated) popupHTML += `<p class="leave-msg">Please initialize leave total in Settings tab</p>`;
+            if (!employeeData.settingsUpdated) popupHTML += `<p class="leave-msg">Please update your current leave balance in Settings tab</p>`;
             popupHTML += `
                     <div class="btn-group">
                         <button class="btn save-btn" onclick="saveAttendance('${dateStr}')">Save</button>
@@ -1277,9 +1330,12 @@
             const halfDay = document.getElementById('halfDay').value;
             const shift = document.getElementById('shift').value;
             let ot = parseTimeToHours(otInput);
+
+            const effDate = getEffectiveDate();
+            const isBeforeEffDate = Boolean(effDate && dateStr < effDate);
             
-            // Check Available Balance Accurately
-            if (leave && leave !== '') {
+            // Check Available Balance Accurately (for dates on/after balanceEffectiveDate)
+            if (leave && leave !== '' && !isBeforeEffDate) {
                 const norm = normalizeLeaveType(leave);
                 const deductionNeeded = getLeaveDeduction(norm, halfDay);
                 const bal = getLeaveBalanceForCurrentMonth();
@@ -1480,31 +1536,74 @@
         // ======================= SETTINGS & PROFILE =======================
         function saveSettings() { showConfirm('saveSettings'); }
         function saveSettingsConfirmed() {
-            employeeData.name = document.getElementById('empName').value;
-            employeeData.code = document.getElementById('empCode').value;
-            employeeData.clTotal = parseFloat(document.getElementById('clBalance').value) || 0;
-            employeeData.elTotal = parseFloat(document.getElementById('elBalance').value) || 0;
-            employeeData.hplTotal = parseFloat(document.getElementById('hplBalance').value) || 0;
-            employeeData.specialTotal = parseInt(document.getElementById('specialLeave').value) || 0;
+            employeeData.name = document.getElementById('empName').value.trim();
+            employeeData.code = document.getElementById('empCode').value.trim();
+
+            const enteredCL = parseFloat(document.getElementById('clBalance').value) || 0;
+            const enteredEL = parseFloat(document.getElementById('elBalance').value) || 0;
+            const enteredHPL = parseFloat(document.getElementById('hplBalance').value) || 0;
+            const enteredSpecial = parseInt(document.getElementById('specialLeave').value) || 0;
+
+            const balancesChanged = !loadedSettingsSnapshot ||
+                enteredCL !== loadedSettingsSnapshot.cl ||
+                enteredEL !== loadedSettingsSnapshot.el ||
+                enteredHPL !== loadedSettingsSnapshot.hpl ||
+                enteredSpecial !== loadedSettingsSnapshot.special ||
+                !employeeData.balanceEffectiveDate;
+
+            if (balancesChanged) {
+                const now = new Date();
+                const todayStr = getTodayStr();
+                // If user already marked a leave for today before updating their balance, add it to baseline so current balance equals entered value
+                const usedToday = calculateUsedLeavesInRange(todayStr, todayStr);
+
+                employeeData.clTotal = enteredCL + usedToday.cl;
+                employeeData.elTotal = enteredEL + usedToday.el;
+                employeeData.hplTotal = enteredHPL + usedToday.hpl;
+                employeeData.specialTotal = enteredSpecial + usedToday.special;
+
+                employeeData.balanceEffectiveDate = todayStr;
+                employeeData.lastUpdate = todayStr;
+                employeeData.lastIncrementDate = formatDateStr(now.getFullYear(), now.getMonth(), 1);
+            }
+
             employeeData.settingsUpdated = true;
             if (!employeeData.userId) employeeData.userId = generateUserId(employeeData.name, employeeData.code);
             try {
                 localStorage.setItem('employeeData', JSON.stringify(employeeData));
             } catch(e) {}
             invalidateBalanceCache();
-            showAlert('Settings saved successfully!', "Success");
+            showAlert('Leave balance & profile updated!', "Success");
             loadSettings();
             updateSummaryBox();
             updateSyncStatus('Changes pending');
         }
 
         function loadSettings() {
+            const currentBal = getCurrentLiveBalance();
             document.getElementById('empName').value = employeeData.name || '';
             document.getElementById('empCode').value = employeeData.code || '';
-            document.getElementById('clBalance').value = (employeeData.clTotal || 0).toFixed(1);
-            document.getElementById('elBalance').value = (employeeData.elTotal || 0).toFixed(1);
-            document.getElementById('hplBalance').value = (employeeData.hplTotal || 0).toFixed(1);
-            document.getElementById('specialLeave').value = employeeData.specialTotal || 0;
+            document.getElementById('clBalance').value = currentBal.cl.toFixed(1);
+            document.getElementById('elBalance').value = currentBal.el.toFixed(1);
+            document.getElementById('hplBalance').value = currentBal.hpl.toFixed(1);
+            document.getElementById('specialLeave').value = currentBal.special;
+
+            loadedSettingsSnapshot = {
+                cl: parseFloat(currentBal.cl.toFixed(1)),
+                el: parseFloat(currentBal.el.toFixed(1)),
+                hpl: parseFloat(currentBal.hpl.toFixed(1)),
+                special: parseInt(currentBal.special) || 0
+            };
+
+            const updatedInfo = document.getElementById('balanceUpdatedInfo');
+            if (updatedInfo) {
+                if (employeeData.balanceEffectiveDate) {
+                    const parts = employeeData.balanceEffectiveDate.split('-');
+                    updatedInfo.textContent = `Last Updated On: ${parts[2]}-${parts[1]}-${parts[0]}`;
+                } else {
+                    updatedInfo.textContent = 'Not updated yet — save once to lock current balance from today.';
+                }
+            }
         }
 
         function generateUserId(name, code) {
@@ -1541,6 +1640,7 @@
             const activeBtn = document.querySelector(`.tab-btn[onclick="showTab('${tab}')"]`);
             if (activeBtn) activeBtn.classList.add('active');
             if (tab === 'calendar') updateSummaryBox();
+            if (tab === 'settings') loadSettings();
         }
 
         function generateMonthlyPDF() {
@@ -1548,8 +1648,6 @@
                 const monthName = new Date(currentYear, currentMonth).toLocaleString('default', { month: 'long' });
                 const prevMonth = currentMonth === 0 ? 11 : currentMonth - 1;
                 const prevYear = currentMonth === 0 ? currentYear - 1 : currentYear;
-                const prevMonthShort = new Date(prevYear, prevMonth).toLocaleString('default', { month: 'short' });
-                const currMonthShort = new Date(currentYear, currentMonth).toLocaleString('default', { month: 'short' });
 
                 const startDate = new Date(prevYear, prevMonth, 20);
                 const endDate = new Date(currentYear, currentMonth, 19);
@@ -1578,12 +1676,11 @@
                 const pdfData = {
                     name: employeeData.name || 'Unknown',
                     code: employeeData.code || 'Unknown',
-                    month: `${monthName} ${currentYear} (20 ${prevMonthShort} - 19 ${currMonthShort})`,
+                    month: `${monthName} ${currentYear}`,
                     table: tableData,
                     totalLeave: totalLeave.toFixed(1),
                     totalOT: formatTimeFromHours(totalOT) || '0.00',
-                    totalPresent: totalPresent,
-                    watermark: 'VT@Soft 2027'
+                    totalPresent: totalPresent
                 };
                 const encodedData = encodeURIComponent(JSON.stringify(pdfData));
                 window.location.href = `openchrome://vishnuputhur.github.io/cslv2/atnpdf.html?data=${encodedData}`;
@@ -1621,7 +1718,7 @@
 
     <script>
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('sw-atn.js?v=3.5');
+        navigator.serviceWorker.register('sw-atn.js?v=3.6');
       }
     </script>
 </body>
