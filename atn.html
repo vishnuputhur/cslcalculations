@@ -1716,9 +1716,19 @@
         window.addEventListener('DOMContentLoaded', initApp);
     </script>
 
-    <script>
+       <script>
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('sw-atn.js?v=3.6');
+        navigator.serviceWorker.register('sw-atn.js', { updateViaCache: 'none' }).then((reg) => {
+          reg.update();
+        });
+
+        let refreshing = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!refreshing) {
+            refreshing = true;
+            window.location.reload();
+          }
+        });
       }
     </script>
 </body>
